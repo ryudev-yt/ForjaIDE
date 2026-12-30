@@ -1,0 +1,303 @@
+//! Compilación con UnrealBuildTool y traducción de sus errores a algo accionable.
+use crate::index::{norm, Index};
+use crate::parser::*;
+use crate::project::{module_of, Project};
+use regex::Regex;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
+
+macro_rules! re {
+    ($s:expr) => {{
+        static R: OnceLock<Regex> = OnceLock::new();
+        R.get_or_init(|| Regex::new($s).unwrap())
+    }};
+}
+
+pub struct Diag {
+    pub severity: String,
+    pub path: String,
+    pub line: u32,
+    pub col: u32,
+    pub code: String,
+    pub message: String,
+}
+
+pub fn parse_line(l: &str) -> Option<Diag> {
+    let l = l.trim();
+    // El prefijo "[12/40] " o "  " de UBT no importa: se busca la ruta
+    let msvc = re!(r"(?i)^(?:\[[^\]]*\]\s*)?(.+?\.(?:h|hpp|cpp|inl|c|cc|cs|ipp|uproject|uplugin))\((\d+)(?:[,-](\d+)[^)]*)?\)\s*:\s*(?:(fatal error|error|warning)\s*([A-Z]+\d+)?\s*:?\s*)(.*)$");
+    if let Some(c) = msvc.captures(l) {
+        return Some(Diag {
+            severity: if c[4].to_lowercase().contains("warning") { "warning" } else { "error" }.into(),
+            path: norm(Path::new(&c[1])),
+            line: c[2].parse().unwrap_or(1),
+            col: c.get(3).and_then(|x| x.as_str().parse().ok()).unwrap_or(0),
+            code: c.get(5).map(|x| x.as_str().to_uppercase()).unwrap_or_default(),
+            message: c[6].trim().into(),
+        });
+    }
+    let clang = re!(r"^(.+?\.(?:h|hpp|cpp|inl|c|cc)):(\d+):(\d+):\s*(fatal error|error|warning):\s*(.*)$");
+    if let Some(c) = clang.captures(l) {
+        return Some(Diag { severity: if &c[4] == "warning" { "warning" } else { "error" }.into(), path: norm(Path::new(&c[1])), line: c[2].parse().unwrap_or(1), col: c[3].parse().unwrap_or(0), code: String::new(), message: c[5].into() });
+    }
+    let link = re!(r"^(.*?)\s*:\s*(?:fatal )?(error|warning)\s+(LNK\d+)\s*:\s*(.*)$");
+    if let Some(c) = link.captures(l) {
+        return Some(Diag { severity: c[2].into(), path: String::new(), line: 0, col: 0, code: c[3].into(), message: c[4].into() });
+    }
+    let gen = re!(r"(?i)^(?:UnrealBuildTool\s*:\s*|UnrealHeaderTool\s*:\s*|UBT\s*:\s*)?(error|warning)\s*:\s*(.+)$");
+    if let Some(c) = gen.captures(l) {
+        return Some(Diag { severity: c[1].to_lowercase(), path: String::new(), line: 0, col: 0, code: String::new(), message: c[2].into() });
+    }
+    if l.contains("Live Coding is active") {
+        return Some(Diag { severity: "error".into(), path: String::new(), line: 0, col: 0, code: "LIVE".into(), message: l.into() });
+    }
+    None
+}
+
+fn quoted(m: &str) -> Vec<String> {
+    re!(r#"['"«‘“]([^'"»’”]+)['"»’”]"#).captures_iter(m).map(|c| c[1].to_string()).collect()
+}
+
+fn type_header(ixs: &[Arc<Index>; 2], name: &str) -> Option<(String, String)> {
+    for ix in ixs {
+        let s = ix.named(name).iter().filter(|s| matches!(s.kind, K_CLASS | K_STRUCT | K_ENUM) && s.flags & F_HEADER != 0).max_by_key(|s| (s.flags & F_REFLECTED != 0, s.end - s.line));
+        if let Some(s) = s {
+            return Some(module_of(ix.path(s.file)));
+        }
+    }
+    None
+}
+
+/// Explicación breve y arreglo sugerido.
+pub fn explain(d: &Diag, ixs: &[Arc<Index>; 2]) -> (String, Value) {
+    let q = quoted(&d.message);
+    let first = q.first().map(|s| s.split(['<', '(', ' ']).next().unwrap_or("").rsplit("::").next().unwrap_or("").to_string()).unwrap_or_default();
+    let inc = |n: &str| -> Option<(String, Value)> {
+        let (m, i) = type_header(ixs, n)?;
+        Some((format!("{n} existe en el módulo {m}, pero este archivo no incluye su header."), json!({"title": format!("Agregar #include \"{i}\""), "include": i, "path": d.path, "module": m})))
+    };
+    let none = |s: &str| (s.to_string(), Value::Null);
+    match d.code.as_str() {
+        "C1083" => {
+            let want = q.iter().find(|x| x.contains('.')).cloned().unwrap_or_default().replace('\\', "/");
+            if want.ends_with(".generated.h") {
+                return none("El header generado no existe todavía. Revisa que el nombre coincida con el del archivo y compila el proyecto completo.");
+            }
+            let base = want.rsplit('/').next().unwrap_or("").to_string();
+            for ix in ixs {
+                let suffix = format!("/{}", want.to_lowercase());
+                let hits = ix.files_named(&base);
+                let f = hits.iter().find(|f| ix.path(**f).to_lowercase().ends_with(&suffix)).or(hits.first());
+                if let Some(f) = f {
+                    let (m, i) = module_of(ix.path(*f));
+                    if i.eq_ignore_ascii_case(&want) {
+                        return (format!("Ese header es del módulo {m}, que no está en las dependencias."), json!({"title": format!("Agregar \"{m}\" al Build.cs"), "module": m, "path": d.path}));
+                    }
+                    return (format!("La ruta correcta es \"{i}\" (módulo {m})."), json!({"title": format!("Cambiar a \"{i}\""), "replaceInclude": i, "path": d.path, "line": d.line, "module": m}));
+                }
+            }
+            none("No hay ningún archivo con ese nombre en el proyecto ni en el motor.")
+        }
+        "C2065" | "C3861" | "C2027" | "C2061" | "C2653" | "C2504" | "C3646" | "C2614" => {
+            for w in std::iter::once(&first).chain(q.iter()) {
+                let w = w.trim();
+                if let Some(r) = inc(w) {
+                    return r;
+                }
+            }
+            match d.code.as_str() {
+                "C2027" => none("Solo hay una declaración adelantada de ese tipo: falta incluir su header."),
+                "C2065" | "C3861" => none("Ese nombre no existe aquí. Revisa la ortografía o si falta un include."),
+                _ => none("El compilador no conoce ese tipo en este punto."),
+            }
+        }
+        "C2039" => none("Esa clase no tiene ese miembro. Escribe -> para ver los disponibles o revisa si cambió en esta versión del motor."),
+        "C2143" | "C2059" | "C1075" | "C2146" | "C4430" => none("Error de sintaxis: suele faltar un ; o una } en esta línea o la anterior, o un tipo sin incluir."),
+        "C2511" | "C2509" => none("La firma del .cpp no coincide con la del .h. Compara const, parámetros y tipo de retorno."),
+        "C2440" | "C2664" | "C2446" => none("Los tipos no son compatibles. Si son clases de Unreal, usa Cast<T>() o incluye el header de la clase derivada."),
+        "C2248" => none("Ese miembro es private o protected en su clase."),
+        "C2259" => none("Falta implementar una función virtual pura de la clase base."),
+        "C2660" | "C2661" => none("El número de argumentos no coincide con ninguna versión de la función."),
+        "C2672" => none("Ninguna sobrecarga acepta esos tipos."),
+        "C4458" | "C4457" | "C4456" => none("Una variable local oculta a otra con el mismo nombre. Unreal lo trata como error: renómbrala."),
+        "C4996" => none("Función obsoleta: funciona hoy, pero Epic la eliminará. El mensaje indica el reemplazo."),
+        "C3668" => none("Pusiste override, pero la base no tiene una función virtual con esa firma exacta."),
+        "LNK2019" | "LNK2001" => {
+            let sym = re!(r"([A-Za-z_][A-Za-z0-9_]*)::(~?[A-Za-z_][A-Za-z0-9_]*)\(").captures(&d.message);
+            let imp = re!(r"(?:class|struct)\s+([A-Z][A-Za-z0-9_]*)").captures(&d.message);
+            let cls = sym.as_ref().map(|c| c[1].to_string()).or(imp.map(|c| c[1].to_string()));
+            if let Some(c) = cls {
+                if !ixs[0].named(&c).iter().any(|s| matches!(s.kind, K_CLASS | K_STRUCT)) {
+                    if let Some((m, _)) = type_header(ixs, &c) {
+                        return (format!("{c} vive en el módulo {m}. Si ya está en Build.cs, esa función no está exportada."), json!({"title": format!("Agregar \"{m}\" al Build.cs"), "module": m, "path": d.path}));
+                    }
+                }
+                if let Some(s) = &sym {
+                    return none(&format!("Declaraste {}::{} pero falta su implementación en el .cpp (o la clase no exporta con XXX_API).", &s[1], &s[2]));
+                }
+            }
+            none("Hay una función declarada sin implementar, o falta un módulo en Build.cs.")
+        }
+        "LNK1120" => none("Resumen del enlazador: corrige los símbolos sin resolver de arriba."),
+        "LNK1104" => none("No se puede escribir la DLL: normalmente el editor de Unreal está abierto y la bloquea."),
+        "LIVE" => none("El editor está abierto con Live Coding. Pulsa Ctrl+Alt+F11 en el editor para aplicar los cambios, o ciérralo y compila aquí."),
+        _ => {
+            let m = d.message.to_lowercase();
+            if m.contains("unable to find") && m.contains("with name") {
+                if let Some(r) = q.iter().find_map(|w| inc(w)) {
+                    return r;
+                }
+                return none("UnrealHeaderTool no encuentra ese tipo: revisa el nombre, el prefijo o el include.");
+            }
+            if m.contains("could not find definition for module") {
+                return none("Un Build.cs o el .uproject pide un módulo que no existe. Revisa el nombre.");
+            }
+            none("")
+        }
+    }
+}
+
+pub fn diag_json(d: &Diag, ixs: &[Arc<Index>; 2]) -> Value {
+    let (hint, fix) = explain(d, ixs);
+    json!({"severity": d.severity, "path": d.path, "line": d.line, "col": d.col, "code": d.code, "message": d.message, "hint": hint, "fix": fix, "source": "Compilador"})
+}
+
+#[cfg(windows)]
+pub fn hide(c: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    c.creation_flags(0x0800_0000)
+}
+#[cfg(not(windows))]
+pub fn hide(c: &mut Command) -> &mut Command {
+    c
+}
+
+/// La consola de Windows en español usa CP850; MSVC suele emitir ANSI.
+fn decode_line(b: &[u8]) -> String {
+    match std::str::from_utf8(b) {
+        Ok(s) => s.to_string(),
+        Err(_) => {
+            #[cfg(windows)]
+            {
+                extern "system" {
+                    fn MultiByteToWideChar(cp: u32, f: u32, s: *const u8, n: i32, w: *mut u16, wn: i32) -> i32;
+                }
+                let mut w = vec![0u16; b.len() + 1];
+                // SAFETY: punteros y longitudes válidos; el destino cabe porque una página OEM da como mucho una unidad por byte.
+                let n = unsafe { MultiByteToWideChar(1, 0, b.as_ptr(), b.len() as i32, w.as_mut_ptr(), w.len() as i32) };
+                if n > 0 {
+                    return String::from_utf16_lossy(&w[..n as usize]);
+                }
+            }
+            crate::text::decode(b.to_vec()).text
+        }
+    }
+}
+
+pub struct Job {
+    pub child: Child,
+    pub cancelled: bool,
+}
+
+pub fn command(p: &Project, target: &str, config: &str, single: Option<&str>) -> Command {
+    let root = Path::new(&p.engine);
+    let mut c = if cfg!(windows) {
+        Command::new(root.join("Engine/Build/BatchFiles/Build.bat").to_string_lossy().replace('/', "\\"))
+    } else {
+        Command::new(root.join("Engine/Build/BatchFiles/Build.sh"))
+    };
+    c.arg(target).arg(if cfg!(windows) { "Win64" } else { "Linux" }).arg(config);
+    let native = |s: &str| if cfg!(windows) { s.replace('/', "\\") } else { s.to_string() };
+    c.arg(format!("-Project={}", native(&p.uproject)));
+    c.arg("-WaitMutex");
+    if let Some(s) = single {
+        c.arg(format!("-SingleFile={}", native(s)));
+    }
+    c.current_dir(&p.dir);
+    hide(&mut c);
+    c
+}
+
+/// Ejecuta y emite eventos build/line, build/diag y build/end.
+pub fn run(mut c: Command, kind: &str, path: &str, slot: Arc<Mutex<Option<Job>>>, ixs: [Arc<Index>; 2], emit: Arc<dyn Fn(&str, Value) + Send + Sync>) -> Result<(), String> {
+    let mut g = slot.lock().unwrap();
+    if g.is_some() {
+        return Err("Ya hay una compilación en curso".into());
+    }
+    c.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    let mut child = c.spawn().map_err(|e| format!("No se pudo iniciar UnrealBuildTool: {e}"))?;
+    let out = child.stdout.take().unwrap();
+    let err = child.stderr.take().unwrap();
+    *g = Some(Job { child, cancelled: false });
+    drop(g);
+    let (kind, path) = (kind.to_string(), path.to_string());
+    emit("build/start", json!({"kind": kind, "path": path}));
+    std::thread::spawn(move || {
+        let t0 = std::time::Instant::now();
+        let seen = Arc::new(Mutex::new(HashSet::<String>::new()));
+        let counts = Arc::new(Mutex::new((0u32, 0u32)));
+        let pump = |r: Box<dyn std::io::Read + Send>| {
+            let (emit, ixs, seen, counts, kind) = (emit.clone(), ixs.clone(), seen.clone(), counts.clone(), kind.clone());
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(r);
+                let mut buf = vec![];
+                while let Ok(n) = r.read_until(b'\n', &mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let l = decode_line(&buf).trim_end().to_string();
+                    buf.clear();
+                    if let Some(c) = re!(r"^\s*\[(\d+)/(\d+)\]").captures(&l) {
+                        emit("build/progress", json!({"done": c[1].parse::<u32>().unwrap_or(0), "total": c[2].parse::<u32>().unwrap_or(0)}));
+                    }
+                    let d = parse_line(&l);
+                    emit("build/line", json!({"text": l, "sev": d.as_ref().map(|d| d.severity.clone())}));
+                    if let Some(d) = d {
+                        if seen.lock().unwrap().insert(format!("{}|{}|{}|{}", d.path, d.line, d.code, d.message)) {
+                            let mut c = counts.lock().unwrap();
+                            if d.severity == "error" {
+                                c.0 += 1
+                            } else {
+                                c.1 += 1
+                            }
+                            drop(c);
+                            let mut v = diag_json(&d, &ixs);
+                            v["kind"] = json!(kind);
+                            emit("build/diag", v);
+                        }
+                    }
+                }
+            })
+        };
+        let a = pump(Box::new(out));
+        let b = pump(Box::new(err));
+        let _ = a.join();
+        let _ = b.join();
+        let job = slot.lock().unwrap().take();
+        let (ok, cancelled) = match job {
+            Some(mut j) => (j.child.wait().map(|s| s.success()).unwrap_or(false), j.cancelled),
+            None => (false, true),
+        };
+        let c = *counts.lock().unwrap();
+        emit("build/end", json!({"kind": kind, "path": path, "ok": ok, "cancelled": cancelled, "errors": c.0, "warnings": c.1, "ms": t0.elapsed().as_millis() as u64}));
+    });
+    Ok(())
+}
+
+pub fn cancel(slot: &Mutex<Option<Job>>) {
+    if let Some(j) = slot.lock().unwrap().as_mut() {
+        j.cancelled = true;
+        #[cfg(windows)]
+        {
+            // Solo el árbol de procesos que lanzó Forja
+            let mut c = Command::new("taskkill");
+            c.args(["/T", "/F", "/PID", &j.child.id().to_string()]);
+            let _ = hide(&mut c).output();
+        }
+        let _ = j.child.kill();
+    }
+}
