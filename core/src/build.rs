@@ -223,7 +223,7 @@ pub fn command(p: &Project, target: &str, config: &str, single: Option<&str>) ->
 }
 
 /// Ejecuta y emite eventos build/line, build/diag y build/end.
-pub fn run(mut c: Command, kind: &str, path: &str, slot: Arc<Mutex<Option<Job>>>, ixs: [Arc<Index>; 2], emit: Arc<dyn Fn(&str, Value) + Send + Sync>) -> Result<(), String> {
+pub fn run(mut c: Command, kind: &str, path: &str, slot: Arc<Mutex<Option<Job>>>, ixs: Arc<dyn Fn() -> [Arc<Index>; 2] + Send + Sync>, emit: Arc<dyn Fn(&str, Value) + Send + Sync>) -> Result<(), String> {
     let mut g = slot.lock().unwrap();
     if g.is_some() {
         return Err("Ya hay una compilación en curso".into());
@@ -265,7 +265,7 @@ pub fn run(mut c: Command, kind: &str, path: &str, slot: Arc<Mutex<Option<Job>>>
                                 c.1 += 1
                             }
                             drop(c);
-                            let mut v = diag_json(&d, &ixs);
+                            let mut v = diag_json(&d, &ixs());
                             v["kind"] = json!(kind);
                             emit("build/diag", v);
                         }

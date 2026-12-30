@@ -61,6 +61,11 @@ impl Service {
     fn ixs(&self) -> [Arc<Index>; 2] {
         [self.pix.read().unwrap().clone(), self.eix.read().unwrap().clone()]
     }
+    /// Índices vigentes en cada llamada: el del motor puede terminar de leerse a mitad de una compilación.
+    fn live_ixs(self: &Arc<Self>) -> Arc<dyn Fn() -> [Arc<Index>; 2] + Send + Sync> {
+        let me = self.clone();
+        Arc::new(move || me.ixs())
+    }
     fn project(&self) -> Result<Project, String> {
         self.proj.read().unwrap().clone().ok_or("No hay ningún proyecto abierto".into())
     }
@@ -193,14 +198,14 @@ impl Service {
             "build" => {
                 let pr = self.ready()?;
                 let c = build::command(&pr, s(&p, "target"), s(&p, "config"), None);
-                build::run(c, "build", "", self.job.clone(), self.ixs(), self.emit.clone())?;
+                build::run(c, "build", "", self.job.clone(), self.live_ixs(), self.emit.clone())?;
                 Ok(Value::Null)
             }
             "check" => {
                 let pr = self.ready()?;
                 let path = s(&p, "path");
                 let c = build::command(&pr, s(&p, "target"), s(&p, "config"), Some(path));
-                build::run(c, "check", path, self.job.clone(), self.ixs(), self.emit.clone())?;
+                build::run(c, "check", path, self.job.clone(), self.live_ixs(), self.emit.clone())?;
                 Ok(Value::Null)
             }
             "cancel" => {
