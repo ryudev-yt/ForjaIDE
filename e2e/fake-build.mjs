@@ -5,7 +5,16 @@ const wait = ms => new Promise(r => setTimeout(r, ms)), out = s => console.log(s
 out(`Building ${a[0]}...`); await wait(400);
 if (a.some(x => x.startsWith('-SingleFile='))) {
   out('[1/1] Compile [x64] Hero.cpp');
-  if (fs.readFileSync(S + '/Private/Hero.cpp', 'utf8').includes('BOOM')) { out(`${S}/Private/Hero.cpp(19): error C2065: 'BOOM': undeclared identifier`); process.exit(6); }
+  const src = fs.readFileSync(S + '/Private/Hero.cpp', 'utf8');
+  if (src.includes('SOLO_PCH')) {
+    // Lo que deja UnrealBuildTool en Intermediate cuando el módulo ya se compiló con PCH.
+    const I = S + '/../../Intermediate', M = I + '/Build/Win64/x64/UnrealEditor/Development/Demo', pch = I + '/SharedPCH.h';
+    fs.mkdirSync(M + '/SingleFile', { recursive: true }); fs.writeFileSync(pch + '.pch', '');
+    fs.writeFileSync(M + '/SingleFile/Hero.cpp.rsp', `"${S}/Private/Hero.cpp"\n`); fs.writeFileSync(M + '/Module.Demo.cpp.obj.rsp', `/Yu"${pch}"\n/Fp"${pch}.pch"\n`);
+    out(`Using Visual Studio 2022 14.44.0 toolchain (${process.env.DEMO}/VC) and Windows 10.0 SDK (x).`);
+    out(`${S}/Private/Hero.cpp(19): error C2027: use of undefined type 'UWorld'`); process.exit(6);
+  }
+  if (src.includes('BOOM')) { out(`${S}/Private/Hero.cpp(19): error C2065: 'BOOM': undeclared identifier`); process.exit(6); }
   process.exit(0);
 }
 for (let i = 1; i <= 4; i++) { out(`[${i}/4] Compile [x64] Module.Demo.${i}.cpp`); await wait(250); }

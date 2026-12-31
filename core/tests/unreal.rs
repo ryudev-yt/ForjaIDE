@@ -196,6 +196,27 @@ fn errores_de_compilacion() {
 }
 
 #[test]
+fn revisar_con_el_pch() {
+    let (_, dir) = svc("pch");
+    let n = |p: &str| forja_core::index::norm(&dir.join(p));
+    let cpp = n("Demo/Source/Demo/Private/Hero.cpp");
+    assert!(build::pch_args(&cpp).is_none(), "sin compilar antes no hay PCH");
+
+    let out = dir.join("Demo/Intermediate/Build/Win64/x64/UnrealEditor/Development/Demo");
+    std::fs::create_dir_all(out.join("SingleFile")).unwrap();
+    std::fs::write(out.join("SingleFile/Hero.cpp.rsp"), format!("\"{cpp}\"\n/FI\"Definitions.Demo.h\"\n/Fo\"Hero.obj\"\n/sourceDependencies \"Hero.json\"\n/std:c++20\n")).unwrap();
+    assert!(build::pch_args(&cpp).is_none(), "el módulo no usa PCH");
+
+    let pch = n("Demo/Intermediate/SharedPCH.h");
+    std::fs::write(out.join("Module.Demo.cpp.obj.rsp"), format!("/Yu\"{pch}\"\n/Fp\"{pch}.pch\"\n")).unwrap();
+    assert!(build::pch_args(&cpp).is_none(), "falta el archivo .pch");
+    std::fs::write(format!("{pch}.pch"), "").unwrap();
+
+    let a = build::pch_args(&cpp).unwrap();
+    assert_eq!(a.lines().collect::<Vec<_>>(), [&format!("/FI\"{pch}\""), &format!("/Yu\"{pch}\""), &format!("/Fp\"{pch}.pch\""), "/Zs", &format!("\"{cpp}\""), "/FI\"Definitions.Demo.h\"", "/std:c++20"]);
+}
+
+#[test]
 fn colores_de_la_salida() {
     for (l, t) in [
         (r"D:\x\Hero.cpp(12): error C2065: 'UFoo': undeclared identifier", Some("error")),

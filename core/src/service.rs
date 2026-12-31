@@ -201,14 +201,14 @@ impl Service {
             "build" => {
                 let pr = self.ready()?;
                 let c = build::command(&pr, s(&p, "target"), s(&p, "config"), None);
-                build::run(c, "build", "", self.job.clone(), self.live_ixs(), self.emit.clone())?;
+                build::run(c, "build", "", &pr.engine, self.job.clone(), self.live_ixs(), self.emit.clone())?;
                 Ok(Value::Null)
             }
             "check" => {
                 let pr = self.ready()?;
                 let path = s(&p, "path");
                 let c = build::command(&pr, s(&p, "target"), s(&p, "config"), Some(path));
-                build::run(c, "check", path, self.job.clone(), self.live_ixs(), self.emit.clone())?;
+                build::run(c, "check", path, &pr.engine, self.job.clone(), self.live_ixs(), self.emit.clone())?;
                 Ok(Value::Null)
             }
             "cancel" => {

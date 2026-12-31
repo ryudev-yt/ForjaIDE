@@ -11,10 +11,14 @@ const B = D + '/Engine/Build/BatchFiles', fake = path.join(here, 'fake-build.mjs
 fs.mkdirSync(B, { recursive: true });
 if (win) fs.writeFileSync(B + '/Build.bat', `@echo off\r\n"${process.execPath}" "${fake}" %*\r\nexit /b %errorlevel%\r\n`);
 else fs.writeFileSync(B + '/Build.sh', `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
+const V = D + '/VC/bin/Hostx64/x64', cl = path.join(here, 'fake-cl.cjs').replace(/\\/g, '/');
+fs.mkdirSync(V, { recursive: true }); fs.mkdirSync(D + '/Engine/Source', { recursive: true });
+if (win) fs.copyFileSync(process.execPath, V + '/cl.exe');
+else fs.writeFileSync(V + '/cl.exe', `#!/bin/sh\nFORJA_CL=1 exec "${process.execPath}" "${cl}" "$@"\n`, { mode: 0o755 });
 fs.mkdirSync(D + '/Demo/Saved/Logs', { recursive: true });
 fs.writeFileSync(D + '/Demo/Saved/Logs/Demo.log', '[a][  0]LogTemp: hola\n[a][  0]LogTemp: Warning: cuidado\n[a][  1]LogPlayLevel: Error: algo falló\n[a][  1]LogInit: Display: Successfully initialized\n');
 fs.mkdirSync(path.join(here, 'shots'), { recursive: true });
-const env = { ...process.env, FORJA_DATA: D + '/data', FORJA_ENGINE: D, DEMO: D, PORT: port };
+const env = { ...process.env, ...(win && { NODE_OPTIONS: `--require "${cl}"` }), FORJA_DATA: D + '/data', FORJA_ENGINE: D, DEMO: D, PORT: port };
 const srv = spawn(path.join(root, 'target/release/forja-devserver' + (win ? '.exe' : '')), [path.join(root, 'ui/dist'), port], { env, stdio: 'ignore' });
 srv.on('error', e => { console.error('No se pudo iniciar forja-devserver:', e.message); process.exit(1); });
 await new Promise(r => setTimeout(r, 500));

@@ -20,7 +20,7 @@ cargo build --release -p forja
 .\target\release\forja.exe
 ```
 
-`cargo test` should report 11 passing tests. UI end-to-end test, with a simulated engine (must end with `TODO BIEN`):
+`cargo test` should report 12 passing tests. UI end-to-end test, with a simulated engine (must end with `TODO BIEN`):
 
 ```powershell
 cd e2e; npm install; npx playwright install chromium; node run.mjs
@@ -58,6 +58,7 @@ Runtime data lives in `%LOCALAPPDATA%\Forja`.
 
 - Own index instead of clangd or IntelliSense: this is what avoids the wait and the false errors.
 - Errors come only from UnrealBuildTool or from Unreal rules that can be verified. When in doubt, do not warn.
+- Headers that the module's PCH provides are never reported as missing, same as Visual Studio IntelliSense and Rider. UnrealBuildTool never uses the PCH with `-SingleFile=`, so when check-on-save fails, `build.rs` repeats it with `cl.exe`, the PCH and the `.rsp` files in `Intermediate`, and that result counts. Without a previous full build there is no PCH and the first result stands.
 - Engine files open read-only. Forja writes only inside the user's project.
 - Bump `VERSION` in `core/src/index.rs` whenever the parser or the index format changes.
 - `dangerousDisableAssetCspModification` in `tauri.conf.json` is intentional: without it styles are blocked and the file tree loses its indentation.
@@ -67,7 +68,6 @@ Runtime data lives in `%LOCALAPPDATA%\Forja`.
 
 - Building with MSVC: version 0.1.0 was cross-compiled from Linux with mingw.
 - A real engine: read time, memory and accuracy on Epic's code.
-- Real UnrealBuildTool, in particular the `-SingleFile=` argument used by check-on-save.
 - Building while the editor is open (Live Coding usually blocks it).
 - The window on real Windows with WebView2, including whether F5, F7, F12 and Ctrl+P reach the app.
 - Automatic detection of engines and projects.

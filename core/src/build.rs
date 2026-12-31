@@ -6,7 +6,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -249,68 +249,171 @@ pub fn command(p: &Project, target: &str, config: &str, single: Option<&str>) ->
     c
 }
 
+/// Argumentos para revisar `source` con el PCH de su módulo, como en la compilación completa.
+/// Salen de los .rsp que UnrealBuildTool deja en Intermediate. None si el módulo no usa PCH o aún no se compiló completo.
+pub fn pch_args(source: &str) -> Option<String> {
+    fn find(d: &Path, module: &str, rsp: &str, depth: u32, out: &mut Vec<(std::time::SystemTime, PathBuf)>) {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if !p.is_dir() || e.file_name() == "Inc" {
+                continue;
+            }
+            if e.file_name().to_string_lossy().eq_ignore_ascii_case(module) {
+                if let Ok(t) = p.join("SingleFile").join(rsp).metadata().and_then(|m| m.modified()) {
+                    out.push((t, p));
+                    continue;
+                }
+            }
+            if depth > 0 {
+                find(&p, module, rsp, depth - 1, out);
+            }
+        }
+    }
+    let src = Path::new(source);
+    let name = src.file_name()?.to_string_lossy();
+    let single = format!("{name}.rsp");
+    let root = src.ancestors().skip(1).map(|a| a.join("Intermediate/Build")).find(|p| p.is_dir())?;
+    // Puede haber una carpeta por objetivo y configuración: vale la que acaba de usar la revisión.
+    let mut dirs = vec![];
+    find(&root, &module_of(source).0, &single, 5, &mut dirs);
+    let dir = dirs.into_iter().max()?.1;
+    let mut rsps: Vec<PathBuf> = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rsp")).collect();
+    rsps.sort_by_key(|p| !p.file_name().is_some_and(|f| f.to_string_lossy().starts_with(&*name)));
+    let (header, pch) = rsps.iter().find_map(|p| {
+        let t = std::fs::read_to_string(p).ok()?;
+        let get = |r: &Regex| r.captures(&t).map(|c| c[1].to_string());
+        Some((get(re!(r#"(?m)^\s*/Yu"([^"]+)""#))?, get(re!(r#"(?m)^\s*/Fp"([^"]+)""#))?))
+    })?;
+    if !Path::new(&pch).is_file() {
+        return None;
+    }
+    let base = std::fs::read_to_string(dir.join("SingleFile").join(single)).ok()?;
+    // Sin archivos de salida: solo interesa saber si compila.
+    let base = base.lines().filter(|l| !["/Fo", "/sourceDependencies", "/experimental:log"].iter().any(|x| l.trim_start().starts_with(x)));
+    // El PCH tiene que ser el primer /FI.
+    let first = [format!("/FI\"{header}\""), format!("/Yu\"{header}\""), format!("/Fp\"{pch}\""), "/Zs".into()];
+    Some(first.iter().map(|s| s.as_str()).chain(base).collect::<Vec<_>>().join("\n"))
+}
+
+/// Segunda revisión de un .cpp, con el PCH. `lines` es la salida de UnrealBuildTool, que dice qué compilador usa.
+fn pch_command(source: &str, engine_source: &Path, lines: &[String]) -> Option<Command> {
+    let tools = lines.iter().find_map(|l| re!(r"Using Visual Studio .*?toolchain \((.+?)\) and ").captures(l).map(|c| c[1].to_string()))?;
+    let cl = Path::new(&tools).join("bin/Hostx64/x64/cl.exe");
+    let args = pch_args(source).filter(|_| cl.is_file())?;
+    let rsp = std::env::temp_dir().join(format!("forja-revision-{}.rsp", std::process::id()));
+    std::fs::write(&rsp, args).ok()?;
+    let mut c = Command::new(cl);
+    // Las rutas de include del .rsp son relativas a Engine/Source.
+    c.arg(format!("@{}", rsp.to_string_lossy())).current_dir(engine_source).env("VSLANG", "1033");
+    hide(&mut c);
+    Some(c)
+}
+
+fn start(c: &mut Command) -> std::io::Result<(Child, [Box<dyn std::io::Read + Send>; 2])> {
+    c.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    let mut child = c.spawn()?;
+    let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    Ok((child, [Box::new(out), Box::new(err)]))
+}
+
+/// Lee ambas salidas hasta que se cierran.
+fn pump(pipes: [Box<dyn std::io::Read + Send>; 2], line: &(dyn Fn(String) + Sync)) {
+    std::thread::scope(|s| {
+        for p in pipes {
+            s.spawn(move || {
+                let mut r = BufReader::new(p);
+                let mut buf = vec![];
+                while r.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
+                    line(decode_line(&buf).trim_end().to_string());
+                    buf.clear();
+                }
+            });
+        }
+    });
+}
+
+fn has_errors(lines: &[String]) -> bool {
+    lines.iter().filter_map(|l| parse_line(l)).any(|d| d.severity == "error")
+}
+
 /// Ejecuta y emite eventos build/line, build/diag y build/end.
-pub fn run(mut c: Command, kind: &str, path: &str, slot: Arc<Mutex<Option<Job>>>, ixs: Arc<dyn Fn() -> [Arc<Index>; 2] + Send + Sync>, emit: Arc<dyn Fn(&str, Value) + Send + Sync>) -> Result<(), String> {
+///
+/// Con -SingleFile, UnrealBuildTool no usa el PCH y da errores por includes que la compilación completa no necesita.
+/// Por eso, si revisar un archivo (`kind` "check") falla, se repite con el PCH y vale ese resultado.
+pub fn run(mut c: Command, kind: &str, path: &str, engine: &str, slot: Arc<Mutex<Option<Job>>>, ixs: Arc<dyn Fn() -> [Arc<Index>; 2] + Send + Sync>, emit: Arc<dyn Fn(&str, Value) + Send + Sync>) -> Result<(), String> {
     let mut g = slot.lock().unwrap();
     if g.is_some() {
         return Err("Ya hay una compilación en curso".into());
     }
-    c.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
-    let mut child = c.spawn().map_err(|e| format!("No se pudo iniciar UnrealBuildTool: {e}"))?;
-    let out = child.stdout.take().unwrap();
-    let err = child.stderr.take().unwrap();
+    let (child, pipes) = start(&mut c).map_err(|e| format!("No se pudo iniciar UnrealBuildTool: {e}"))?;
     *g = Some(Job { child, cancelled: false });
     drop(g);
-    let (kind, path) = (kind.to_string(), path.to_string());
+    let (kind, path, engine_source) = (kind.to_string(), path.to_string(), Path::new(engine).join("Engine/Source"));
     emit("build/start", json!({"kind": kind, "path": path}));
     std::thread::spawn(move || {
         let t0 = std::time::Instant::now();
-        let seen = Arc::new(Mutex::new(HashSet::<String>::new()));
-        let counts = Arc::new(Mutex::new((0u32, 0u32)));
-        let pump = |r: Box<dyn std::io::Read + Send>| {
-            let (emit, ixs, seen, counts, kind) = (emit.clone(), ixs.clone(), seen.clone(), counts.clone(), kind.clone());
-            std::thread::spawn(move || {
-                let mut r = BufReader::new(r);
-                let mut buf = vec![];
-                while let Ok(n) = r.read_until(b'\n', &mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    let l = decode_line(&buf).trim_end().to_string();
-                    buf.clear();
-                    if let Some(c) = re!(r"^\s*\[(\d+)/(\d+)\]").captures(&l) {
-                        emit("build/progress", json!({"done": c[1].parse::<u32>().unwrap_or(0), "total": c[2].parse::<u32>().unwrap_or(0)}));
-                    }
-                    let d = parse_line(&l);
-                    emit("build/line", json!({"text": l, "sev": build_tone(&l)}));
-                    if let Some(d) = d {
-                        if seen.lock().unwrap().insert(format!("{}|{}|{}|{}", d.path, d.line, d.code, d.message)) {
-                            let mut c = counts.lock().unwrap();
-                            if d.severity == "error" {
-                                c.0 += 1
-                            } else {
-                                c.1 += 1
-                            }
-                            drop(c);
-                            let mut v = diag_json(&d, &ixs());
-                            v["kind"] = json!(kind);
-                            emit("build/diag", v);
-                        }
+        let seen = Mutex::new(HashSet::<String>::new());
+        let counts = Mutex::new((0u32, 0u32));
+        let show = |l: String| {
+            if let Some(c) = re!(r"^\s*\[(\d+)/(\d+)\]").captures(&l) {
+                emit("build/progress", json!({"done": c[1].parse::<u32>().unwrap_or(0), "total": c[2].parse::<u32>().unwrap_or(0)}));
+            }
+            emit("build/line", json!({"text": l, "sev": build_tone(&l)}));
+            let Some(d) = parse_line(&l) else { return };
+            if seen.lock().unwrap().insert(format!("{}|{}|{}|{}", d.path, d.line, d.code, d.message)) {
+                let mut c = counts.lock().unwrap();
+                if d.severity == "error" {
+                    c.0 += 1
+                } else {
+                    c.1 += 1
+                }
+                drop(c);
+                let mut v = diag_json(&d, &ixs());
+                v["kind"] = json!(kind);
+                emit("build/diag", v);
+            }
+        };
+        let mut with_pch = None;
+        if kind == "check" {
+            // La salida espera hasta saber cuál de las dos revisiones vale.
+            let collect = |pipes| {
+                let v = Mutex::new(vec![]);
+                pump(pipes, &|l| v.lock().unwrap().push(l));
+                v.into_inner().unwrap()
+            };
+            let mut lines = collect(pipes);
+            if has_errors(&lines) {
+                let second = pch_command(&path, &engine_source, &lines).and_then(|mut c| {
+                    let mut g = slot.lock().unwrap();
+                    let j = g.as_mut().filter(|j| !j.cancelled)?;
+                    let _ = j.child.wait();
+                    let (child, pipes) = start(&mut c).ok()?;
+                    j.child = child;
+                    Some(pipes)
+                });
+                if let Some(pipes) = second {
+                    let again = collect(pipes);
+                    let ok = slot.lock().unwrap().as_mut().is_some_and(|j| j.child.wait().is_ok_and(|s| s.success()));
+                    // Si lo que falla es el propio PCH (por ejemplo, es de otra versión del compilador), vale la primera revisión.
+                    let broken = again.iter().filter_map(|l| parse_line(l)).any(|d| ["C1853", "C1852", "C2857", "C2858", "C2859", "C3859", "C1076"].contains(&d.code.as_str()) || d.message.contains(".pch'"));
+                    with_pch = Some(!broken && (ok || has_errors(&again))).filter(|x| *x).map(|_| ok);
+                    if with_pch.is_some() {
+                        lines = again;
+                        lines.insert(0, "Revisado con el PCH del módulo, igual que en la compilación completa.".into());
                     }
                 }
-            })
-        };
-        let a = pump(Box::new(out));
-        let b = pump(Box::new(err));
-        let _ = a.join();
-        let _ = b.join();
+            }
+            lines.into_iter().for_each(show);
+        } else {
+            pump(pipes, &show);
+        }
         let job = slot.lock().unwrap().take();
         let (ok, cancelled) = match job {
             Some(mut j) => (j.child.wait().map(|s| s.success()).unwrap_or(false), j.cancelled),
             None => (false, true),
         };
         let c = *counts.lock().unwrap();
-        emit("build/end", json!({"kind": kind, "path": path, "ok": ok, "cancelled": cancelled, "errors": c.0, "warnings": c.1, "ms": t0.elapsed().as_millis() as u64}));
+        emit("build/end", json!({"kind": kind, "path": path, "ok": with_pch.unwrap_or(ok), "cancelled": cancelled, "errors": c.0, "warnings": c.1, "ms": t0.elapsed().as_millis() as u64}));
     });
     Ok(())
 }
