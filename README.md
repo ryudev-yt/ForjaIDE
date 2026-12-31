@@ -62,6 +62,10 @@ Built with Rust, [Tauri 2](https://tauri.app) and the [Monaco](https://microsoft
 | `e2e/` | End-to-end test of the interface |
 | `installer/` | Per-user NSIS installer, no admin rights needed |
 
+## Download
+
+The repository contains only source code. Installers are published separately, in [Releases](https://github.com/ryudev-yt/ForjaIDE/releases). If there is no release yet, build Forja from source.
+
 ## Build from source
 
 You need:
