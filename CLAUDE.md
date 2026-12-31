@@ -4,7 +4,7 @@ Desktop IDE for Unreal Engine C++ on Windows, meant to replace Visual Studio. Ru
 
 Goals: open and respond very fast, Peek Definition working from the moment a project opens (engine code included), no false errors, clear Unreal-specific errors, few settings.
 
-The user-facing language (UI, messages, README) is Spanish. This repository is public: never commit personal paths, private data or Epic source code.
+The app language (UI and messages) is Spanish. The README is in English. This repository is public: never commit personal paths, private data or Epic source code.
 
 ## Build and test (Windows, PowerShell)
 
