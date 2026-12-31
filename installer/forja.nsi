@@ -1,5 +1,8 @@
 Unicode true
-Target amd64-unicode
+; El NSIS oficial de Windows solo trae la variante x86, que también instala sin problema la app de 64 bits
+!if /FileExists "${NSISDIR}/Stubs/lzma_solid-amd64-unicode"
+  Target amd64-unicode
+!endif
 !include "MUI2.nsh"
 !include "x64.nsh"
 !define VERSION "0.1.0"
@@ -34,7 +37,8 @@ Section
   IfErrors 0 +3
     MessageBox MB_ICONEXCLAMATION "Cierra Forja y vuelve a ejecutar el instalador."
     Abort
-  File "${BIN}\WebView2Loader.dll"
+  ; Solo hace falta al compilar con mingw; con MSVC va enlazada dentro del .exe
+  File /nonfatal "${BIN}\WebView2Loader.dll"
   WriteUninstaller "$INSTDIR\desinstalar.exe"
   CreateShortcut "$SMPROGRAMS\Forja.lnk" "$INSTDIR\forja.exe"
   CreateShortcut "$DESKTOP\Forja.lnk" "$INSTDIR\forja.exe"
