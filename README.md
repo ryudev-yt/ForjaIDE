@@ -30,7 +30,7 @@ Forja is meant as a focused alternative. The goals are:
 | Find usages | `Shift+F12` |
 | Switch between `.h` and `.cpp` | `Ctrl+K, Ctrl+O` (configurable) |
 | Create the implementation in the `.cpp` | `Alt+Enter` |
-| Build | `F7` |
+| Build | `Ctrl+B` or `F7` |
 | Open Unreal | `F5` |
 
 It also has autocomplete that adds the `#include` for you, full function overrides, a new class wizard, a check of each `.cpp` when you save it, and the live Unreal log.
