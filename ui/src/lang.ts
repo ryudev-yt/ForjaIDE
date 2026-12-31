@@ -1,4 +1,5 @@
 import { monaco } from './monaco';
+import { folds } from './fold';
 
 // Resaltado de C++ con vocabulario de Unreal. Se basa en convenciones de nombres, así que es instantáneo.
 export function registerLanguages() {
@@ -10,7 +11,9 @@ export function registerLanguages() {
     surroundingPairs: [{ open: '{', close: '}' }, { open: '[', close: ']' }, { open: '(', close: ')' }, { open: '"', close: '"' }],
     indentationRules: { increaseIndentPattern: /^.*\{[^}"']*$/, decreaseIndentPattern: /^\s*(\}|public:|private:|protected:)/ },
     onEnterRules: [{ beforeText: /^\s*\/\*\*(?!\/)([^*]|\*(?!\/))*$/, afterText: /^\s*\*\/$/, action: { indentAction: monaco.languages.IndentAction.IndentOutdent, appendText: ' * ' } }],
-    folding: { markers: { start: /^\s*#pragma\s+region\b/, end: /^\s*#pragma\s+endregion\b/ } },
+  });
+  monaco.languages.registerFoldingRangeProvider('uecpp', {
+    provideFoldingRanges: m => folds(m.getValue(monaco.editor.EndOfLinePreference.LF)).map(f => ({ start: f.start, end: f.end, kind: f.kind && new monaco.languages.FoldingRangeKind(f.kind) })),
   });
   monaco.languages.setMonarchTokensProvider('uecpp', {
     keywords: 'alignas auto break case catch class const constexpr const_cast continue decltype default delete do dynamic_cast else enum explicit extern final for friend goto if inline mutable namespace new noexcept operator override private protected public register reinterpret_cast return sizeof static static_assert static_cast struct switch template this throw try typedef typename union using virtual volatile while'.split(' '),
