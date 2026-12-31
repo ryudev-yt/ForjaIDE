@@ -196,6 +196,38 @@ fn errores_de_compilacion() {
 }
 
 #[test]
+fn colores_de_la_salida() {
+    for (l, t) in [
+        (r"D:\x\Hero.cpp(12): error C2065: 'UFoo': undeclared identifier", Some("error")),
+        ("LINK : fatal error LNK1181: cannot open input file 'x.lib'", Some("error")),
+        ("cl : Command line error D8021 : invalid numeric argument '/Wx'", Some("error")),
+        ("Result: Failed (OtherCompilationError)", Some("error")),
+        (r"D:\x\Hero.h(38): warning C4996: 'APawn::Foo': Foo is deprecated", Some("warning")),
+        ("cl : Command line warning D9002 : ignoring unknown option '/x'", Some("warning")),
+        ("Result: Succeeded", Some("ok")),
+        ("BUILD SUCCESSFUL", Some("ok")),
+        ("Target is up to date", Some("ok")),
+        ("Build: 1 succeeded, 1 failed", None),
+        ("[1/4] Compile [x64] ErrorScreen.cpp", None),
+        ("Running UnrealHeaderTool Demo.uproject -WarningsAsErrors -installed", None),
+        ("Total execution time: 3.2 seconds", None),
+    ] {
+        assert_eq!(build::build_tone(l), t, "{l}");
+    }
+    for (l, t) in [
+        ("[2026.01.01-10.00.00:000][  1]LogTemp: Error: could not finish successfully", Some("error")),
+        ("LogWindows: Fatal: x", Some("error")),
+        ("[a][  0]LogTemp: Warning: cuidado", Some("warning")),
+        ("[a][  0]LogLiveCoding: Display: Successfully initialized", Some("ok")),
+        ("LogWindows: Failed to load 'aqProf.dll' (GetLastError=126)", None),
+        ("LogTemp: Display: unsuccessful", None),
+        ("LogTemp: hola", None),
+    ] {
+        assert_eq!(build::log_tone(l), t, "{l}");
+    }
+}
+
+#[test]
 fn generar_codigo() {
     let (s, d) = svc("gen");
     let h = F::new(&s, &d, "Demo/Source/Demo/Public/Hero.h");
@@ -218,6 +250,26 @@ fn generar_codigo() {
     assert!(s.call("newClass", json!({"name": "X", "base": "AActor", "folder": "../../.."})).is_err());
     let eng = d.join("Engine/Source/Runtime/Engine/Private/World.cpp");
     assert!(s.call("write", json!({"path": forja_core::index::norm(&eng), "text": "x", "enc": "utf8"})).is_err());
+}
+
+/// Windows avisa también de la carpeta cuando cambia algo dentro: eso no debe sacar del índice a sus otros archivos.
+#[test]
+fn cambios_en_carpetas() {
+    let (s, d) = svc("carpetas");
+    let found = |n: &str| s.call("search", json!({"q": n, "mode": "files"})).unwrap().as_array().unwrap().iter().any(|x| x["name"] == n);
+    // más que la espera con la que Forja agrupa los avisos del disco
+    let settle = || std::thread::sleep(std::time::Duration::from_millis(1000));
+    settle();
+    s.call("newClass", json!({"name": "Enemy", "base": "AActor"})).unwrap();
+    s.call("newClass", json!({"name": "Boss", "base": "AActor", "folder": "Cosas"})).unwrap();
+    settle();
+    for n in ["Hero.h", "Hero.cpp", "Enemy.h", "Boss.h"] {
+        assert!(found(n), "{n} debe seguir en el índice");
+    }
+    std::fs::remove_dir_all(d.join("Demo/Source/Demo/Public/Cosas")).unwrap();
+    settle();
+    assert!(!found("Boss.h"), "una carpeta borrada sale del índice");
+    assert!(found("Hero.h") && found("Enemy.h"));
 }
 
 #[test]

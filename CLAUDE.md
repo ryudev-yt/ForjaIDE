@@ -20,13 +20,21 @@ cargo build --release -p forja
 .\target\release\forja.exe
 ```
 
-`cargo test` should report 8 passing tests. UI end-to-end test, with a simulated engine (must end with `TODO BIEN`):
+`cargo test` should report 10 passing tests. UI end-to-end test, with a simulated engine (must end with `TODO BIEN`):
 
 ```powershell
 cd e2e; npm install; npx playwright install chromium; node run.mjs
 ```
 
 The installer command is in `README.md`.
+
+## Automated tests (required)
+
+Every new feature or behavior change ships with automated tests that prove it works, written in the same task. A bug fix gets a test that fails without the fix.
+
+- Logic in `core/`: tests in `core/tests/`, using the fixture project and engine there.
+- UI behavior: steps in `e2e/run.mjs`.
+- Run the affected tests before reporting the work as done, and report the real result. If something cannot be tested automatically (for example, it needs a real engine or the native window), say so and explain how to check it by hand.
 
 ## Layout
 

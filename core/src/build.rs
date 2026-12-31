@@ -58,6 +58,33 @@ pub fn parse_line(l: &str) -> Option<Diag> {
     None
 }
 
+/// Si la línea anuncia que algo terminó bien. Si también habla de un fallo ("1 succeeded, 1 failed"), no cuenta.
+fn succeeded(l: &str) -> bool {
+    re!(r"(?i)\b(?:succeeded|successful|successfully)\b|^\s*Target is up to date").is_match(l) && !re!(r"(?i)\bfail|\bnot successful|\b0 succeeded").is_match(l)
+}
+
+/// Color de una línea de la compilación: "error", "warning", "ok" o ninguno.
+/// Reconoce más líneas que `parse_line`, porque aquí equivocarse solo cambia el color y no crea un problema en la lista.
+pub fn build_tone(l: &str) -> Option<&'static str> {
+    let sev = parse_line(l).map(|d| d.severity).or_else(|| re!(r"(?i)(?:^|:)\s*(?:(?:fatal|command line) )?(error|warning)(?: [A-Z]+\d+)?\s*:").captures(l).map(|c| c[1].to_lowercase()));
+    match sev.as_deref() {
+        Some("warning") => Some("warning"),
+        Some(_) => Some("error"),
+        None if re!(r"(?i)^\s*(?:Result: Failed|BUILD FAILED)").is_match(l) => Some("error"),
+        None => succeeded(l).then_some("ok"),
+    }
+}
+
+/// Color de una línea del log de Unreal. El rojo y el amarillo dependen solo del nivel que escribe Unreal:
+/// un arranque normal está lleno de "Failed to load" que no son errores.
+pub fn log_tone(l: &str) -> Option<&'static str> {
+    match re!(r"^(?:\[[^\]]*\]\[[^\]]*\])?\w+: (Error|Warning|Fatal): ").captures(l).map(|c| c[1].to_string()).as_deref() {
+        Some("Warning") => Some("warning"),
+        Some(_) => Some("error"),
+        None => succeeded(l).then_some("ok"),
+    }
+}
+
 fn quoted(m: &str) -> Vec<String> {
     re!(r#"['"«‘“]([^'"»’”]+)['"»’”]"#).captures_iter(m).map(|c| c[1].to_string()).collect()
 }
@@ -255,7 +282,7 @@ pub fn run(mut c: Command, kind: &str, path: &str, slot: Arc<Mutex<Option<Job>>>
                         emit("build/progress", json!({"done": c[1].parse::<u32>().unwrap_or(0), "total": c[2].parse::<u32>().unwrap_or(0)}));
                     }
                     let d = parse_line(&l);
-                    emit("build/line", json!({"text": l, "sev": d.as_ref().map(|d| d.severity.clone())}));
+                    emit("build/line", json!({"text": l, "sev": build_tone(&l)}));
                     if let Some(d) = d {
                         if seen.lock().unwrap().insert(format!("{}|{}|{}|{}", d.path, d.line, d.code, d.message)) {
                             let mut c = counts.lock().unwrap();

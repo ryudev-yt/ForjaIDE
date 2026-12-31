@@ -400,7 +400,7 @@ impl Service {
                 }
             } else {
                 structure = true;
-                if !ex {
+                if !Path::new(p).exists() {
                     // carpeta borrada o renombrada
                     let pre = format!("{p}/");
                     let mut m = self.pfiles.lock().unwrap();
@@ -443,7 +443,7 @@ impl Service {
                         rest.drain(..=k);
                         let lines: Vec<&str> = t.lines().collect();
                         let from = lines.len().saturating_sub(3000);
-                        (self.emit)("log/lines", json!(lines[from..].iter().map(|l| l.trim_end().trim_start_matches('\u{feff}')).collect::<Vec<_>>()));
+                        (self.emit)("log/lines", json!(lines[from..].iter().map(|l| l.trim_end().trim_start_matches('\u{feff}')).map(|l| json!({"text": l, "sev": build::log_tone(l)})).collect::<Vec<_>>()));
                     }
                 } else {
                     pos = Some(len.max(pos.unwrap_or(0).min(len)));

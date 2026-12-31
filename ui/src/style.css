@@ -112,7 +112,7 @@ mark { background: #ff8f5738; color: #ffc4a4; border-radius: 2px; }
 .pane.col { display: flex; flex-direction: column; } .pane.col .lines { overflow: auto; flex: 1; }
 .out { font: 12px/1.6 var(--mono); color: var(--mid); }
 .ol { padding: 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; content-visibility: auto; contain-intrinsic-height: 19px; }
-.ol.error { color: var(--red); background: #ff6b6b10; } .ol.warning { color: var(--yel); }
+.ol.error { color: var(--red); background: #ff6b6b10; } .ol.warning { color: var(--yel); } .ol.ok { color: var(--grn); }
 .lines.only .ol:not(.error, .warning) { display: none; }
 .lf { display: flex; gap: 6px; padding: 2px 12px 8px; font-family: var(--ui); } .lf input { flex: 0 1 260px; padding: 3px 8px; }
 .prob { display: flex; align-items: flex-start; gap: 10px; padding: 7px 14px; cursor: pointer; border-top: 1px solid #ffffff08; }

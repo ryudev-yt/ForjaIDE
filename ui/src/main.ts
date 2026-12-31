@@ -392,7 +392,7 @@ function events() {
   on('index/progress', d => { $('#s-index').className = 'busy'; $('#s-index').textContent = d.total ? `Leyendo el motor: ${d.done.toLocaleString('es')} de ${d.total.toLocaleString('es')} archivos` : 'Buscando archivos del motor…'; });
   on('index/ready', d => { indexReady(d.symbols); if (!d.cached) toast(`Motor listo: ${d.symbols.toLocaleString('es')} símbolos en ${(d.ms / 1000).toFixed(1)} s`); if (active) analyze(active); });
   on('log/reset', () => $('#p-log .lines').replaceChildren());
-  on('log/lines', (ls: string[]) => addLog(ls));
+  on('log/lines', (ls: LogLine[]) => addLog(ls));
   on('fs/changed', d => {
     if (d.structure) later('tree', 200, () => guard(loadTree()));
     for (const p of d.paths as string[]) {
@@ -417,14 +417,11 @@ function flushLines() {
   while (el.childElementCount > 6000) el.firstChild!.remove();
   if (stick) el.scrollTop = el.scrollHeight;
 }
-function addLog(ls: string[]) {
+type LogLine = { text: string; sev: 'error' | 'warning' | 'ok' | null };
+function addLog(ls: LogLine[]) {
   const el = $('#p-log .lines');
   const stick = el.scrollTop + el.clientHeight > el.scrollHeight - 40;
-  el.append(...ls.map(l => {
-    const m = /^(?:\[[^\]]*\]\[[^\]]*\])?(\w+): (?:(Error|Warning|Fatal|Display): )?/.exec(l);
-    const sev = m?.[2] === 'Error' || m?.[2] === 'Fatal' ? 'error' : m?.[2] === 'Warning' ? 'warning' : '';
-    return h('div', { class: `ol ${sev}` }, l.replace(/^\[[^\]]*\]\[[^\]]*\]/, ''));
-  }));
+  el.append(...ls.map(l => h('div', { class: `ol ${l.sev ?? ''}` }, l.text.replace(/^\[[^\]]*\]\[[^\]]*\]/, ''))));
   while (el.childElementCount > 5000) el.firstChild!.remove();
   if (stick) el.scrollTop = el.scrollHeight;
 }
@@ -743,9 +740,11 @@ async function main() {
   registerLanguages();
   settings = (await rpc('init')).settings;
   shell();
+  // El editor mide el ancho de letra al crearse: si la fuente aún no cargó, el cursor queda desfasado del texto.
+  await document.fonts.load("14px 'JetBrains Mono Variable'").catch(() => {});
   editor = monaco.editor.create($('#editor'), {
     model: null, theme: 'forja', automaticLayout: true, fontFamily: "'JetBrains Mono Variable', 'Cascadia Code', Consolas, monospace", fontSize: settings.font_size ?? 14, lineHeight: 1.6, fontLigatures: false,
-    minimap: { enabled: true, renderCharacters: false, maxColumn: 80 }, smoothScrolling: false, cursorBlinking: 'solid', renderWhitespace: 'none', scrollBeyondLastLine: false, padding: { top: 8 }, tabSize: 4, insertSpaces: false, detectIndentation: true,
+    minimap: { enabled: true, renderCharacters: false, maxColumn: 80 }, smoothScrolling: false, cursorBlinking: 'blink', renderWhitespace: 'none', scrollBeyondLastLine: false, padding: { top: 8 }, tabSize: 4, insertSpaces: false, detectIndentation: true,
     stickyScroll: { enabled: true }, bracketPairColorization: { enabled: true }, guides: { indentation: true, bracketPairs: 'active' }, occurrencesHighlight: 'singleFile', wordBasedSuggestions: 'off', suggest: { showWords: false, preview: false, localityBonus: true, showStatusBar: false }, quickSuggestions: { other: true, comments: false, strings: false },
     gotoLocation: { multipleDefinitions: 'goto', multipleDeclarations: 'goto' }, definitionLinkOpensInPeek: false, fixedOverflowWidgets: true, mouseWheelZoom: true, hover: { delay: 250 }, unicodeHighlight: { nonBasicASCII: false, ambiguousCharacters: false }, lightbulb: { enabled: 'on' as any },
   });
