@@ -3,6 +3,7 @@ name = "forja"
 version = "0.1.0"
 description = "IDE de C++ para Unreal Engine"
 edition = "2021"
+license = "MIT"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

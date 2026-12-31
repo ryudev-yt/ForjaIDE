@@ -95,3 +95,9 @@ The engine headers in `core/tests/fixture/Engine` were written for the tests. Th
 ## Disclaimer
 
 Forja is an independent project. It is not affiliated with or endorsed by Epic Games or Microsoft.
+
+## License
+
+Forja is open source under the [MIT License](LICENSE). You can use, modify, redistribute and sell it, including in commercial projects, as long as you keep the license notice.
+
+Third-party dependencies keep their own licenses.
