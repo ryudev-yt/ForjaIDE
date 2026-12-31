@@ -1,0 +1,101 @@
+# Tests every push and builds the installer. A version tag (v0.1.0) also publishes it in Releases.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # This image includes NSIS, which builds the installer. windows-2025 does not.
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Actions are pinned to a commit so nobody can change them under the same version.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Check that the tag matches the app version
+        if: github.ref_type == 'tag'
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          for f in app/Cargo.toml app/tauri.conf.json installer/forja.nsi; do
+            grep -qiE "^ *(version = |\"version\": |!define VERSION )\"${v//./\\.}\"" "$f" || { echo "::error::$f does not have version $v"; exit 1; }
+          done
+
+      # The app embeds ui/dist, so the interface goes first.
+      - name: Build the interface
+        working-directory: ui
+        run: |
+          npm ci
+          npm run check
+          npm run build
+      - name: Rust tests
+        run: cargo test --release --locked
+      - name: Interface test
+        run: |
+          cargo build --release --locked
+          cd e2e
+          npm ci
+          npx playwright install chromium
+          node run.mjs
+      - name: Screenshots of the failed test
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-screenshots
+          path: e2e/shots
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Build the app
+        run: cargo build --release --locked -p forja
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DOUT=$pwd\Forja-instalador.exe" "/DBIN=$pwd\target\release" "/DICON=$pwd\app\icons\icon.ico" installer\forja.nsi
+      - name: Install and uninstall
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\Forja"
+          Start-Process .\Forja-instalador.exe /S -Wait
+          if (-not (Test-Path "$dir\forja.exe")) { throw 'The installer did not install forja.exe' }
+          Start-Process "$dir\desinstalar.exe" "/S _?=$dir" -Wait
+          if (Test-Path "$dir\forja.exe") { throw 'The uninstaller did not remove forja.exe' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          path: Forja-instalador.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # Only this job can write to the repository, and only for version tags.
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish the installer
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n installer
+          gh release create "$GITHUB_REF_NAME" Forja-instalador.exe --verify-tag --title "Forja ${GITHUB_REF_NAME#v}" --generate-notes
