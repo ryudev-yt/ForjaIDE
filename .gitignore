@@ -2,3 +2,12 @@ target/
 node_modules/
 ui/dist/
 e2e/shots/
+app/gen/
+
+# Binaries go in GitHub Releases
+*.exe
+*.zip
+
+# Local Claude Code instructions
+/CLAUDE.md
+.claude/
