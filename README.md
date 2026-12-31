@@ -1,6 +1,8 @@
 # Forja
 
-A desktop code editor dedicated to one thing: writing C++ for Unreal Engine on Windows.
+Forja is a desktop IDE dedicated to one thing: writing C++ for Unreal Engine on Windows. It brings code editing, navigation, Unreal-specific checks and builds together in one focused app.
+
+It is developed with AI assistance, using [Claude Code](https://claude.com/claude-code).
 
 > **Status: early development (0.1.0).** Forja has been tested with a simulated engine, not yet with a real Unreal Engine installation. Expect rough edges, and keep your project under version control.
 
