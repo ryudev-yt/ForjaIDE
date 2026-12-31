@@ -94,10 +94,12 @@ From Linux, with mingw-w64: `cargo build --release -p forja --target x86_64-pc-w
 
 ### Tests
 
+GitHub Actions runs them on every push, and builds the installer.
+
 ```powershell
 cargo test --release
 cargo build --release
-cd e2e; npm install; npx playwright install chromium; node run.mjs
+cd e2e; npm ci; npx playwright install chromium; node run.mjs
 ```
 
 The engine headers in `core/tests/fixture/Engine` were written for the tests. They are not Epic Games code.
