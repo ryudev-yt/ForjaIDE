@@ -8,12 +8,21 @@ IDE de C++ para Unreal Engine en Windows. Rust + WebView2 + Monaco.
 - `devserver/`: sirve la interfaz en un navegador para probarla. No se distribuye.
 - `installer/`: instalador NSIS por usuario, sin permisos de administrador.
 
-## Compilar
+## Compilar en Windows
 
-    cd ui && npm ci && npm run build && cd ..
-    cargo test                       # pruebas del motor
-    cargo build --release -p forja   # en Windows; desde Linux: --target x86_64-pc-windows-gnu
-    makensis -DOUT=Forja-instalador.exe -DBIN=<carpeta del .exe> -DICON=app/icons/icon.ico installer/forja.nsi
+Requisitos: Rust estable con toolchain MSVC, Visual Studio o Build Tools con "Desarrollo para el escritorio con C++", Node 22 o posterior, WebView2 y NSIS 3 (solo para el instalador).
+
+    cd ui; npm ci; npm run check; npm run build; cd ..
+    cargo test --release                # pruebas del motor
+    cargo build --release               # núcleo y servidor de desarrollo
+    cargo build --release -p forja      # target/release/forja.exe (ui/dist debe existir antes)
+    makensis /DOUT=<ruta absoluta>\Forja-instalador.exe /DBIN=<ruta absoluta>\target\release /DICON=<ruta absoluta>\app\icons\icon.ico installer\forja.nsi
+
+Desde Linux: `cargo build --release -p forja --target x86_64-pc-windows-gnu` con mingw-w64.
+
+## Probar la interfaz
+
+    cd e2e; npm install; npx playwright install chromium; node run.mjs
 
 ## Decisiones
 
