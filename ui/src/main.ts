@@ -4,6 +4,7 @@ import { monaco } from './monaco';
 import { langOf, registerLanguages } from './lang';
 import { connect, on, pick, rpc, shown, startArg } from './rpc';
 import { base, h, icon, type Kid } from './dom';
+import { dispatcher, keysText, rejected, stroke, type Keys } from './keys';
 
 type Pos = { path: string; line: number; col: number };
 type Diag = { severity: 'error' | 'warning' | 'info'; path: string; line: number; col?: number; code: string; message: string; hint?: string; fix?: any; source: string; kind?: string };
@@ -179,7 +180,7 @@ function crumbs() {
   if (s) parts.push(sep(), h('button', { onclick: () => open(d.path, s.line, s.col) }, s.cont && s.kind === 'method' ? `${s.cont}::${s.name}` : s.name));
   parts.push(h('span', { class: 'grow' }));
   if (d.readonly) parts.push(h('span', { class: 'ro' }, icon('lock'), 'Motor, solo lectura'));
-  if (extClass(d.path) !== 'other') parts.push(h('button', { title: 'Alt+O', onclick: swap }, icon('swap'), extClass(d.path) === 'hdr' ? 'Ir al .cpp' : 'Ir al .h'));
+  if (extClass(d.path) !== 'other') parts.push(h('button', { id: 'swap', title: keysText(keysOf('swap')), onclick: swap }, icon('swap'), extClass(d.path) === 'hdr' ? 'Ir al .cpp' : 'Ir al .h'));
   el.replaceChildren(...parts.filter(Boolean) as Node[]);
 }
 async function analyze(path: string) {
@@ -618,7 +619,7 @@ function providers() {
 function editorActions() {
   const M = monaco.KeyMod, C = monaco.KeyCode;
   const add = (id: string, label: string, keys: number[], run: () => any, menu?: string) => editor.addAction({ id, label, keybindings: keys, contextMenuGroupId: menu, contextMenuOrder: 9, run: () => { guard(Promise.resolve(run())); } });
-  add('forja.swap', 'Cambiar entre .h y .cpp', [M.Alt | C.KeyO], swap, 'navigation');
+  add('forja.swap', 'Cambiar entre .h y .cpp', [], swap, 'navigation');
   add('forja.refs', 'Buscar usos en el proyecto', [M.Shift | C.F12], () => references(), 'navigation');
   add('forja.impl', 'Crear la implementación en el .cpp', [M.Alt | C.Enter], implement, '1_modification');
   add('forja.check', 'Revisar este archivo con el compilador', [M.CtrlCmd | C.F7], async () => { if (await save()) await checkFile(); }, '1_modification');
@@ -637,6 +638,61 @@ const KEYS: [string, (e: KeyboardEvent) => boolean, () => any][] = [
   ['Panel', e => e.ctrlKey && e.key.toLowerCase() === 'j', () => { $('#panel').hidden = !$('#panel').hidden; }],
   ['Pestaña siguiente', e => e.ctrlKey && e.key === 'Tab', () => tabs.length > 1 && open(tabs[(tabs.indexOf(active!) + 1) % tabs.length])],
 ];
+// ---------- atajos configurables ----------
+// Para que otra acción se pueda configurar basta con añadirla aquí. El id es la clave en settings.json: no cambiarlo.
+const COMMANDS: { id: string; label: string; def: Keys; run: () => any }[] = [
+  { id: 'swap', label: 'Cambiar entre .h y .cpp', def: ['Ctrl+K', 'Ctrl+O'], run: swap },
+];
+const keysOf = (id: string): Keys => settings.keys?.[id] ?? COMMANDS.find(c => c.id === id)!.def;
+const shortcuts = dispatcher(() => document.querySelector('.scrim,#welcome') ? [] : COMMANDS.map(c => ({ keys: keysOf(c.id), run: () => { guard(Promise.resolve(c.run())); } })));
+let recording: ((e: KeyboardEvent) => void) | null = null; // mientras se graba un atajo recibe todas las teclas
+
+function drawKeys() {
+  document.querySelectorAll<HTMLElement>('[data-key]').forEach(e => (e.textContent = keysText(keysOf(e.dataset.key!))));
+  document.querySelector('#swap')?.setAttribute('title', keysText(keysOf('swap')));
+}
+/** Guarda el atajo de una acción. null vuelve al de fábrica. */
+async function setKeys(id: string, k: Keys | null) {
+  const keys = { ...settings.keys };
+  if (k) keys[id] = k; else delete keys[id];
+  await rpc('settings', { keys });
+  settings.keys = keys;
+  drawKeys();
+}
+function keysModal() {
+  const err = h('p', { class: 'err', role: 'alert' });
+  const row = (c: typeof COMMANDS[number]) => {
+    const txt = h('kbd', { 'data-key': c.id });
+    let timer = 0;
+    const stop = () => { clearTimeout(timer); recording = null; b.classList.remove('on'); drawKeys(); };
+    const accept = (k: Keys) => { stop(); guard(setKeys(c.id, k)); };
+    const record = () => {
+      let first: string | null = null;
+      err.textContent = '';
+      b.classList.add('on');
+      txt.textContent = 'Pulsa las teclas…';
+      recording = e => {
+        const s = stroke(e);
+        if (!s || e.repeat) return;
+        if (s === 'Escape') return stop();
+        if (first) return accept([first, s]);
+        const no = rejected(s, KEYS.find(k => k[1](e))?.[0]);
+        err.textContent = no ?? '';
+        if (no) return;
+        first = s;
+        txt.textContent = keysText([s]) + ', …';
+        // sin segunda pulsación, el atajo es de una sola
+        timer = window.setTimeout(() => accept([s]), 1500);
+      };
+    };
+    const b = h('button', { class: 'rec', title: 'Cambiar el atajo', 'aria-label': `Cambiar el atajo de: ${c.label}`, onclick: record, onblur: () => { if (recording) stop(); } }, txt);
+    return h('div', { class: 'krow' }, h('span', { class: 'grow' }, c.label), b,
+      h('button', { class: 'btn small', onclick: () => guard(setKeys(c.id, [])) }, 'Quitar'),
+      h('button', { class: 'btn small', title: keysText(c.def), onclick: () => guard(setKeys(c.id, null)) }, 'Restablecer'));
+  };
+  modal('Atajos de teclado', [h('p', {}, 'Haz clic en un atajo y pulsa las teclas nuevas. Puede tener una o dos pulsaciones seguidas. Escape cancela.'), ...COMMANDS.map(row), err], [{ label: 'Listo', primary: true, run: () => {} }]);
+  drawKeys();
+}
 async function launch() { await rpc('launch'); toast('Abriendo Unreal Engine…'); }
 
 // ---------- pantallas ----------
@@ -660,7 +716,7 @@ function shell() {
         h('div', { class: 'grip v', onmousedown: (e: MouseEvent) => drag(e, 'x') })),
       h('section', { id: 'center' },
         h('div', { id: 'tabs', role: 'tablist', onwheel: (e: WheelEvent) => { (e.currentTarget as HTMLElement).scrollLeft += e.deltaY; } }), h('div', { id: 'crumbs' }),
-        h('div', { id: 'stage' }, h('div', { id: 'editor', hidden: true }), h('div', { id: 'empty' }, h('dl', {}, ...([['Ctrl P', 'Buscar archivo, clase o función'], ['F12', 'Ir a la definición'], ['Alt F12', 'Ver la definición sin salir'], ['Alt O', 'Cambiar entre .h y .cpp'], ['Alt Intro', 'Crear la implementación en el .cpp'], ['F7', 'Compilar']] as const).flatMap(([k, t]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, t)])))),
+        h('div', { id: 'stage' }, h('div', { id: 'editor', hidden: true }), h('div', { id: 'empty' }, h('dl', {}, ...([['Ctrl P', 'Buscar archivo, clase o función'], ['F12', 'Ir a la definición'], ['Alt F12', 'Ver la definición sin salir'], ['swap', 'Cambiar entre .h y .cpp'], ['Alt Intro', 'Crear la implementación en el .cpp'], ['F7', 'Compilar']] as const).flatMap(([k, t]) => [h('dt', {}, h('kbd', k === 'swap' ? { 'data-key': k } : {}, k)), h('dd', {}, t)])))),
         h('div', { id: 'panel', hidden: true },
           h('div', { class: 'grip h', onmousedown: (e: MouseEvent) => drag(e, 'y') }),
           h('div', { class: 'ptabs' }, pt('prob', 'Problemas', h('span', { id: 'n-prob', class: 'n' })), pt('build', 'Compilación'), pt('log', 'Log de Unreal'), pt('refs', 'Usos'), h('span', { class: 'grow' }), h('button', { class: 'x', title: 'Ctrl+J', 'aria-label': 'Cerrar panel', onclick: () => ($('#panel').hidden = true) }, icon('close'))),
@@ -669,8 +725,9 @@ function shell() {
           h('div', { id: 'p-refs', class: 'pane' })))),
     h('footer', {},
       h('button', { id: 's-prob', onclick: () => panel('prob', true) }), h('span', { id: 's-build', role: 'status' }), h('span', { class: 'grow' }),
-      h('button', { id: 's-check', title: 'Compila cada .cpp al guardarlo para mostrar sus errores reales', onclick: () => { settings.check_on_save = settings.check_on_save === false; rpc('settings', { checkOnSave: settings.check_on_save }); drawCheck(); } }), h('span', { id: 's-pos' }), h('button', { id: 's-index', onclick: () => guard(chooseEngine()) })));
+      h('button', { id: 's-keys', title: 'Configurar los atajos de teclado', onclick: keysModal }, 'Atajos'), h('button', { id: 's-check', title: 'Compila cada .cpp al guardarlo para mostrar sus errores reales', onclick: () => { settings.check_on_save = settings.check_on_save === false; rpc('settings', { checkOnSave: settings.check_on_save }); drawCheck(); } }), h('span', { id: 's-pos' }), h('button', { id: 's-index', onclick: () => guard(chooseEngine()) })));
   drawCheck();
+  drawKeys();
   side('files');
   panel('prob');
   $('#panel').hidden = true;
@@ -750,7 +807,13 @@ async function main() {
   });
   providers(); editorActions(); events();
   editor.onDidChangeCursorPosition(e => { $('#s-pos').textContent = `Lín. ${e.position.lineNumber}, col. ${e.position.column}`; later('crumbs', 60, crumbs); });
-  addEventListener('keydown', e => { for (const [, m, run] of KEYS) if (m(e)) { e.preventDefault(); e.stopPropagation(); guard(Promise.resolve(run())); return; } if (e.ctrlKey && e.key === 'r' || e.key === 'F3' && !editor.hasTextFocus()) e.preventDefault(); }, true);
+  addEventListener('keydown', e => {
+    if (shortcuts.replaying()) return;
+    if (recording) { e.preventDefault(); e.stopPropagation(); recording(e); return; }
+    if (shortcuts.handle(e)) { e.preventDefault(); e.stopPropagation(); return; }
+    for (const [, m, run] of KEYS) if (m(e)) { e.preventDefault(); e.stopPropagation(); guard(Promise.resolve(run())); return; }
+    if (e.ctrlKey && e.key === 'r' || e.key === 'F3' && !editor.hasTextFocus()) e.preventDefault();
+  }, true);
   addEventListener('mouseup', e => { if (e.button === 3) { e.preventDefault(); nav(back, fwd); } if (e.button === 4) { e.preventDefault(); nav(fwd, back); } });
   addEventListener('contextmenu', e => { if (!(e.target as Element).closest('#editor,input')) e.preventDefault(); });
   await connect(async () => { const d = [...docs.values()].filter(dirty); return !d.length || askSave(d); });

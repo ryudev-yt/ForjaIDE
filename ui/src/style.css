@@ -143,6 +143,9 @@ footer .ic { width: 13px; height: 13px; }
 .modal .err { color: var(--red); min-height: 1.4em; }
 .eng { display: flex; justify-content: space-between; gap: 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; } .eng span { color: var(--dim); } .eng.on { border-color: var(--ue); } .eng:hover { background: var(--bg3); }
 
+.krow { display: flex; align-items: center; gap: 8px; }
+.rec { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; } .rec:hover { background: var(--bg3); } .rec.on { border-color: var(--ue); } .rec.on kbd { color: var(--ue); }
+
 #welcome { position: fixed; inset: 0; background: var(--bg); z-index: 40; display: grid; place-items: center; overflow: auto; }
 .wbox { width: min(700px, 92vw); display: grid; gap: 16px; padding: 30px 0; }
 .whead { display: grid; grid-template-columns: auto 1fr; column-gap: 14px; align-items: center; } .whead .mark { grid-row: span 2; } .whead h1 { margin: 0; font-size: 26px; font-weight: 650; line-height: 1.1; } .whead p { margin: 0; color: var(--mid); }

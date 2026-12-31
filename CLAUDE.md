@@ -20,7 +20,7 @@ cargo build --release -p forja
 .\target\release\forja.exe
 ```
 
-`cargo test` should report 10 passing tests. UI end-to-end test, with a simulated engine (must end with `TODO BIEN`):
+`cargo test` should report 11 passing tests. UI end-to-end test, with a simulated engine (must end with `TODO BIEN`):
 
 ```powershell
 cd e2e; npm install; npx playwright install chromium; node run.mjs
@@ -47,7 +47,7 @@ Every new feature or behavior change ships with automated tests that prove it wo
   - `project.rs`: reads the .uproject and locates the engine.
   - `specs.rs`: specifiers, snippets and class templates.
   - `service.rs`: the only entry point for the UI, `call(method, params)`, plus events.
-- `ui/`: TypeScript without a framework. `main.ts` holds most of it, `lang.ts` highlighting and colors, `rpc.ts` the bridge to Rust.
+- `ui/`: TypeScript without a framework. `main.ts` holds most of it, `lang.ts` highlighting and colors, `keys.ts` configurable shortcuts (the actions are listed in `COMMANDS` in `main.ts`), `rpc.ts` the bridge to Rust.
 - `app/`: native Tauri window.
 - `devserver/`: serves the UI in a browser for testing. Not distributed.
 - `e2e/`: UI test. `installer/`: per-user NSIS installer, no admin rights.

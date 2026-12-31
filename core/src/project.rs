@@ -26,6 +26,8 @@ pub struct Settings {
     pub config: String,
     pub check_on_save: Option<bool>,
     pub font_size: Option<u32>,
+    /// acción -> pulsaciones del atajo. Solo las que cambió el usuario; una lista vacía deja la acción sin atajo.
+    pub keys: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 pub fn data_dir() -> PathBuf {

@@ -28,12 +28,14 @@ Forja is meant as a focused alternative. The goals are:
 | Search text in files | `Ctrl+Shift+F` |
 | Go to definition / Peek Definition | `F12` / `Alt+F12` |
 | Find usages | `Shift+F12` |
-| Switch between `.h` and `.cpp` | `Alt+O` |
+| Switch between `.h` and `.cpp` | `Ctrl+K, Ctrl+O` (configurable) |
 | Create the implementation in the `.cpp` | `Alt+Enter` |
 | Build | `F7` |
 | Open Unreal | `F5` |
 
 It also has autocomplete that adds the `#include` for you, full function overrides, a new class wizard, a check of each `.cpp` when you save it, and the live Unreal log.
+
+The `Atajos` button in the status bar opens the shortcut settings. For now only the `.h`/`.cpp` switch can be remapped.
 
 The interface is currently in Spanish.
 

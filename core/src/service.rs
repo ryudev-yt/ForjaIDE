@@ -103,6 +103,9 @@ impl Service {
                 if let Some(c) = p["fontSize"].as_u64() {
                     st.font_size = Some(c.clamp(9, 40) as u32)
                 }
+                if p["keys"].is_object() {
+                    st.keys = serde_json::from_value(p["keys"].clone()).map_err(|e| format!("Atajos no válidos: {e}"))?
+                }
                 st.save();
                 Ok(Value::Null)
             }

@@ -280,6 +280,23 @@ fn analizador() {
 }
 
 #[test]
+fn atajos_configurables() {
+    let (s, _) = svc("atajos");
+    let keys = |s: &Arc<Service>| s.call("init", json!({})).unwrap()["settings"]["keys"].clone();
+    s.call("settings", json!({"keys": {"swap": ["Ctrl+K", "Ctrl+O"]}})).unwrap();
+    assert_eq!(keys(&s), json!({"swap": ["Ctrl+K", "Ctrl+O"]}));
+    // otros ajustes y los datos mal formados no los tocan
+    s.call("settings", json!({"config": "Development"})).unwrap();
+    assert!(s.call("settings", json!({"keys": {"swap": 3}})).is_err());
+    assert_eq!(keys(&s), json!({"swap": ["Ctrl+K", "Ctrl+O"]}));
+    s.call("settings", json!({"keys": {}})).unwrap();
+    assert_eq!(keys(&s), json!({}));
+    // un settings.json de una versión anterior, sin atajos, se sigue leyendo
+    let old: forja_core::project::Settings = serde_json::from_str(r#"{"recent":["a"],"config":"Shipping"}"#).unwrap();
+    assert!(old.keys.is_empty() && old.config == "Shipping");
+}
+
+#[test]
 fn codificaciones() {
     use forja_core::text::*;
     for e in ["utf8", "utf8bom", "utf16le", "utf16be", "cp1252"] {
