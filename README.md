@@ -2,7 +2,9 @@
 
 Forja is a desktop IDE dedicated to one thing: writing C++ for Unreal Engine on Windows. It brings code editing, navigation, Unreal-specific checks and builds together in one focused app.
 
-Developed by [Ryu GameDev](https://github.com/ryudev-yt), a Spanish-language game development YouTuber, with AI assistance from [Claude Code](https://claude.com/claude-code).
+A project by [Ryu GameDev](https://github.com/ryudev-yt), a Spanish-language game development YouTuber.
+
+> **This project is vibecoded.** The code is written by AI, using [Claude Code](https://claude.com/claude-code), and directed by Ryu. It has not been reviewed by an experienced Rust developer, so keep that in mind before you rely on it. Corrections are welcome.
 
 > **Status: early development (0.1.0).** Forja has been tested with a simulated engine, not yet with a real Unreal Engine installation. Expect rough edges, and keep your project under version control.
 
