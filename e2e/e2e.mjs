@@ -75,5 +75,19 @@ await step('cursor', async () => {
   const seen = new Set(); for (let i = 0; i < 15; i++) { seen.add(await p.locator('#editor .cursors-layer .cursor').first().evaluate(e => getComputedStyle(e).visibility)); await p.waitForTimeout(100); }
   ok(seen.has('visible') && seen.has('hidden'), 'el cursor parpadea');
 });
+await step('plegado', async () => {
+  // Cada caso: línea donde se pulsa la flecha y las líneas que deben quedar ocultas.
+  const src = ['class APleg', '{', '\tGENERATED_BODY()', 'private:', '\tint32 A; // }', '\tconst TCHAR* S = TEXT("}");', '', 'public:', '\tvoid F()', '\t{', '#if WITH_EDITOR', '\t\tif (A) {', '#else', '\t\tif (S) {', '#endif', '\t\t\tA = 1\'000;', '\t\t}', '\t}', '#pragma region Datos', 'protected:', '\tint32 B;', '\tint32 C;', '#pragma endregion', '};', 'int32 Fin;'];
+  fs.writeFileSync(D + '/Demo/Source/Demo/Public/Pleg.h', src.join('\r\n') + '\r\n'); await p.waitForTimeout(900);
+  await p.keyboard.press('Control+p'); await p.keyboard.type('pleg.h'); await p.waitForTimeout(400); await p.keyboard.press('Enter'); await p.waitForTimeout(700); ok(await tab() === 'Pleg.h', 'abre el archivo de plegado');
+  const row = n => p.locator('#editor .margin-view-overlays > div').filter({ has: p.locator('.line-numbers', { hasText: new RegExp(`^${n}$`) }) });
+  const nums = () => p.locator('#editor .margin-view-overlays .line-numbers').allTextContents().then(a => a.map(Number).filter(Boolean));
+  const arrow = async n => { await row(n).hover(); await row(n).locator('[class*="codicon-folding"]').click(); await p.waitForTimeout(300); };
+  for (const [n, a, z, name] of [[2, 3, 23, 'la clase entera'], [4, 5, 7, 'private hasta public'], [8, 9, 18, 'public hasta la región'], [10, 11, 17, 'una función con #if'], [19, 20, 23, '#pragma region'], [20, 21, 22, 'protected dentro de la región']]) {
+    await arrow(n); const seen = await nums(), want = src.map((_, i) => i + 1).filter(l => l < a || l > z);
+    ok(want.every(l => seen.includes(l)) && !seen.some(l => l >= a && l <= z), `pliega ${name}`); if (n === 2) await shot('19-plegado'); await arrow(n);
+  }
+  ok((await nums()).filter(l => l <= src.length).length === src.length, 'desplegar lo muestra todo');
+});
 ok(!errs.length, 'sin errores de consola ' + errs.slice(0, 5).join(' | '));
 await b.close(); console.log(fails ? `${fails} fallos` : 'TODO BIEN'); process.exit(fails ? 1 : 0);
